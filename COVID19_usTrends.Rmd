@@ -7,6 +7,14 @@ output:
   html_document:
     df_print: paged
 ---
+```{r packages.needed}
+library(dplyr)
+library(ggplot2)
+library(ggrepel)
+library(lubridate)
+library(reshape2)
+library(tidyr)
+```
 
 # Overview
 We parse the Global Covid-19 reports to explore the trends across the United States. The data set used was sourced from Kaggle ("COVID19 Worldwide Testing Data" by sloth) and represents state-level daily testing and case statistics across 2020.
@@ -34,7 +42,6 @@ The data set includes the following key variables:
 # Data Preprocessing 
 
 ```{r Data_preprocessing, warnings= F, message=F}
-library(dplyr)
 covid_19 <- read.csv("covid19.csv")
 
 US_Covid19 <- covid_19 %>%
@@ -70,7 +77,6 @@ colnames(state_df) <- c("State", "Count")
 state_df$Proportion <- state_df$Count / sum(state_df$Count)
 
 # Vizualize Proportions 
-library(ggplot2) 
 ggplot(state_df, aes(x = reorder(State, Proportion), y=Proportion)) + 
   geom_bar(stat = "identity", fill = "steelblue") + 
   coord_flip() + 
@@ -136,9 +142,6 @@ In contrast, comparing testing volume to positivity rate helps illustrate whethe
 
 # PCA Analysis 
 ```{r PCA, echo=F}
-library(dplyr)
-library(ggplot2)
-library(ggrepel) # for labeling
 pca_data <- state_summary %>% 
   select(total_positive, total_deaths, total_tested, death_rate, positivity_rate)
 pca_scaled <- scale(pca_data)
@@ -181,8 +184,6 @@ The top-left region of our plot is dominated by Midwestern and Central US-States
 # Heatmap by State by Month  
 Below, we present a heat map of Positivity rates by state for each month. This visualization highlights which months experienced the most severe outbreaks and reveals annual trends across states. 
 ```{r heatmap, warning=F, message=F}
-library(lubridate)
-library(reshape2)
 heatmap.data <- US_Covid19 %>%
   mutate(Date = as.Date(Date), 
          YearMonth = format(Date, "%Y-%m"))
@@ -204,7 +205,7 @@ heatmap_data <- heatmap.data %>%
 # Convert Row Names
 rownames(heatmap_data) <- heatmap_data$Province_State
 heatmap_data$Province_State <- NULL
-library(tidyr)
+
 # Melt for ggplot
 heatmap_long <- heatmap_data %>% 
   tibble::rownames_to_column(var = "State") %>%  # If rownames exist
