@@ -1,0 +1,255 @@
+---
+title: "Investigating COVID 19 Virus Trends"
+author: "Gina Magro"
+date: "10/30/2025"
+output:
+  html_document:
+    df_print: paged
+---
+```{r setup, message=F, warning=F}
+library(readr) 
+library(tibble)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(janitor)
+
+# Load Dataset 
+covid_df <- read.csv("covid19.csv")
+```
+# Overview  
+This analysis investigates global COVID-19 testing patterns, positivity rates, and death counts to uncover key trends among the top testing countries. The dataset used was sourced from Kaggle ("COVID19 Worldwide Testing Data" by sloth) and represents country-level daily testing and case statistics across 2020. 
+
+### Objectives 
+ - Aggregate and summerize COVID-19 metrics by country. 
+ - Identify countries with the highest.  testing volumes and positivity rates. 
+ - Visualize global and regional trends over time.
+
+ 
+
+# Dataset Description  
+
+### Data Fields 
+Each record represents the reported COVID-19 data for a specific **country and date**. 
+The data set includes the following key variables: 
+
+| Variable | Description | 
+| ---------|-------------| 
+| 'Date' | The date of record (YYYY-MM-DD format | 
+| 'Country_Region'| Name of the country | 
+| 'Province_State' | State or province name (`All States` when state/provincial level data is not available) | 
+| 'positive' | Cumulative number of positive cases reported | 
+| 'active' | Number of currently active cases on that date | 
+| 'hospitalized' | Number of actively hospitalized cases | 
+| 'recovered' | Cumulative number of recovered cases | 
+| 'death' | Cumulatie number of reported deaths | 
+| 'total-tested' | Cumulative number of test conducted up to that date | 
+| 'daily_tested' | Number of tests conducted on that specific dat (average if not directly reported) | 
+| 'daily_positive' | Number of positive cases reported on that specific date (averaged if not directly reported) |
+
+### Time Range of Data Collection 
+The data set spans from **`r min(covid_df$Date)`** to **`r max(covid_df$Date)`**, capturing trends primarily during the year **2020** - the initial global outbreak and spread of COVID-19. 
+
+## Data Preprocessing  
+The data has `r length(colnames(covid_df))` variables. To help process the data, we will format the `Date` column and factorize `Country_Region` and `Province_State`. 
+```{r uploadData}
+# Factor relevant columns 
+covid_df <- covid_df %>% 
+  mutate(
+    Country_Region = as.factor(Country_Region), 
+    Province_State = as.factor(Province_State), 
+    Date = as.Date(Date, format = '%Y-%m-%d')
+  )
+# Showing global view of dataset 
+glimpse(covid_df)
+```
+We have a large amount of missing data from the statistical data, we do not see any missing data from the essential identifiers `Date`, `Country_Region`, or `Province_State`. 
+
+#### Sample Representaion  
+This is a list of the most represented Countries by number of reports. 
+```{r representation}
+sort(table(covid_df$Country_Region), decreasing = T) [1:10]
+```
+The vast majority of reported observations are coming from the following countries: `United States`, `Australia`, and `Canada`.
+
+To impute any negative values in the columns `daily_positive`, `daily_tested`, and `active`. As these factors are not logical with to be negative, we will assume these are to be zeros.  
+```{r dataPrep}
+# Replace all negative values with 0 
+remove_negative <- function(x) { 
+  ifelse(x < 0, 0, x)
+}
+
+covid_df$daily_positive <- remove_negative(covid_df$daily_positive)
+covid_df$daily_tested <- remove_negative(covid_df$daily_tested)
+covid_df$active <- remove_negative(covid_df$active) 
+```
+
+
+### Aggreate Data by Country 
+First we will identify the countries who preformed the most COVID19 testing.  
+There has been the addition of the columns`month`, `year`, and `positivity_rate` to help with further analysis. 
+To help aggregate data, we will add an additional `month` and `year` columns. We will also add a `positivity_rate` column that is calculated by total number of positives divided total number of tested.  
+```{r aggByCountry, warning=F, message=F}
+country_summary <- covid_df %>%
+  group_by(Country_Region) %>% 
+  summarize(
+    total_tested = max(total_tested, na.rm=T), 
+    total_positive = max(positive, na.rm=T), 
+    total_deaths = ifelse(all(is.na(death)), NA_real_, max(death, na.rm = TRUE)), 
+    death_rate = max(death, na.rm = T) / max(positive, na.rm = T) 
+  ) %>% 
+  mutate(
+    positivity_rate = if_else(total_tested > 0, total_positive/total_tested, NA_real_)) %>%
+  arrange(desc(total_tested))
+
+head(country_summary, 10)
+```
+Above we see the 10 countries who reported the most number of Covid tests. The number of deaths is inconsistently reported, leaving the death rate of reported positives unusable for comparison.
+
+Below we identify the countries with the countries with the highest positive rates. To ensure low testing rates are not creating an artifact, we will only include countries who have at least 5 million reported tests. 
+```{r pos_rate_rank}
+# Top positivity rate for countries who conducted at least 5 million tests 
+top_positivity <- country_summary %>% 
+  filter(total_tested > 5000000) %>% 
+  slice_max(positivity_rate, n = 10)
+
+top_positivity
+```
+`United States` is the top testing and positivity rate country. After that, the order of top testing and top positivity rate differs, suggesting that positivity rates are not being influenced by number of people tested.  
+
+### Positive Test and Death Presence
+```{r posVSdeathsPlot}
+monthly_summary <- covid_df %>% 
+  mutate(
+    month_name = month(Date, label = TRUE),
+  ) %>% 
+  group_by(Country_Region) %>%
+  arrange(Date) %>%
+  group_by(month_name) %>%
+  summarize(
+    total_positive = sum(daily_positive,na.rm = TRUE),
+    total_death = max(death, na.rm=T) # max cumulative deaths counted per month
+  )
+
+ggplot(monthly_summary, aes(x = month_name)) +
+  geom_line(aes(y = total_positive, group = 1, color = "Monthly Positives")) +
+  geom_line(aes(y = total_death, group = 1, color = "Monthly Deaths")) +
+  labs(
+    title = "Monthly COVID-19 Positives vs Deaths (Global)",
+    x = "Month",
+    y = "Monthly Positive Count",
+    color = ""
+  ) +
+  theme_minimal()
+```
+The blue line is depicting the number of covid tests reported for that month.The red line is depicting the monthly death total. We did not see any large global spikes, even as the reported tests increased. 
+
+Since the United States has the highest volume of reported testing, we will compare its number of reported positive tests and deaths to the next five countries with the most reported testing. Due to the much larger scale of U.S. data, it will be displayed in a separate graph to ensure clarity and appropriate comparison. 
+
+```{r US_monthly_summary}
+monthly_summary_us <- covid_df %>% 
+  filter(Country_Region == "United States") %>%   # <-- focus on US data
+  mutate(
+    month_name = month(Date, label = TRUE)
+  ) %>% 
+  arrange(Date) %>%
+  group_by(month_name) %>%
+  summarize(
+    total_positive = sum(daily_positive, na.rm = TRUE),
+    total_death = ifelse(all(is.na(death)), NA_real_, max(death, na.rm = TRUE)) # cumulative deaths at end of each month
+  )
+
+ggplot(monthly_summary_us, aes(x = month_name)) +
+  geom_line(aes(y = total_positive, group = 1, color = "Positives")) +
+  geom_line(aes(y = total_death, group = 1, color = "Cumulative Deaths")) +
+  labs(
+    title = "Monthly COVID-19 Positives vs Deaths (United States)",
+    x = "Month",
+    y = "Count",
+    color = ""
+  ) +
+  theme_minimal()
+```
+This graph is almost identical to the global trends, suggesting that the `United States` is skewing/dominating the global trend graph. 
+
+Below we will graph the next top 5 reported total testing countries after the Untied States to get the true global trends.  
+```{r top10_posVSDeaths, message=F, warning=F}
+top10_countries <- country_summary$Country_Region[2:11] # sorted from top 5 most testing
+
+top10_df <- covid_df %>%
+  filter(Country_Region %in% top10_countries)
+
+monthly_summary_top10 <- top10_df %>%
+  mutate(month_name = month(Date, label = TRUE)) %>%
+  group_by(Country_Region, month_name) %>%
+  summarize(
+    total_positive = sum(daily_positive, na.rm = TRUE),
+    total_death = ifelse(all(is.na(death)), NA_real_, max(death, na.rm = TRUE)), # cumulative deaths at month end
+    .groups = "drop"
+  )
+
+ggplot(monthly_summary_top10, aes(x = month_name, group = Country_Region, color = Country_Region)) +
+  geom_line(aes(y = total_positive)) +
+  geom_line(aes(y = total_death), linetype = "dashed") +
+  labs(
+    title = "Monthly COVID-19 Positives vs Deaths (Top 10 Testing Countries after U.S.)",
+    subtitle = "Solid is Positve Test. Dashed is Cummulative Death Counts",
+    x = "Month",
+    y = "Reported Positives",
+    color = "Country"
+  ) +
+  theme_minimal()
+```
+All countries represented are in the top 10 most reported testing countries after the United States. We see Italy has a largest amount of positives with high increases during the winter months. We see an initial rise in deaths through the months `March` to `May` before flattening out as positive tests fluctuate through the year. During Italy's second positive testing spike, we do not see an equivalent rise in death.  
+The next closest countries have such a lower presence of positive tests that we can only see a spike in April across all countries before return back to levels so low that is is not recognizable on the graph.  
+Russia has only six months of reported data and still in the top 10 number of reported tests. reporting that they were testing before all other countries by starting in the month `Janurary`.  During `Janurary` to `June`, we see Russia have an enormous outbreak before reporting was stopped. 
+
+### Positivity Rates 
+To understand more about true effects within a community, we will look at the percentage of reported positive tested by the number of total reported testing(positivity rate). 
+In order to reveal waves of positivity rates changed over time, we will take next top 10 reported testing countries and plot their total positivity rate over time. 
+```{r MonthlyPosRates, warning=F, message=F}
+# Compute Monthly Positive rate per Country
+monthly_positivity <- covid_df %>%
+  mutate(month_name = month(Date, label = TRUE)) %>%
+  group_by(Country_Region, month_name) %>%
+  summarize(
+    monthly_positive = sum(daily_positive, na.rm = TRUE),
+    monthly_tested   = sum(daily_tested, na.rm = TRUE),
+    positivity_rate  = ifelse(monthly_tested > 0, monthly_positive / monthly_tested, NA_real_),
+    .groups = "drop"
+  )
+
+# Identify top 10 testing countries overall
+top10_testing_countries <- country_summary %>%
+  arrange(desc(total_tested)) %>%
+  slice_head(n = 10) %>%
+  pull(Country_Region)
+
+# Filter monthly data for only those countries
+monthly_positivity_top10 <- monthly_positivity %>%
+  filter(Country_Region %in% top10_testing_countries)
+
+# Plot monthly positivity rate for top 10 testing countries
+ggplot(monthly_positivity_top10, aes(x = month_name, y = positivity_rate,
+                                     color = Country_Region, group = Country_Region)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  labs(
+    title = "Monthly COVID-19 Positivity Rate (Top 10 Testing Countries)",
+    x = "Month",
+    y = "Positivity Rate",
+    color = "Country"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+In all countries, we see a slight 'U' shaped curve indicating that the positivity rate was higher during the winter months. Most countries do not have any reported information prior to `April`, but most have information through `November` with the exception of Russia. The  `United States` had not only the highest number of reported testing, but we can see here the highest proportion of tests be positive, at it's lowest being around 5%. Italy had two drastic spikes in positive cases during `March` and `October`/`November`.   
+As most the countries who reported cases prior to `April` had a large spike in COVID positives, it is possible that the other countries could have had a similar trends, especially as many of these countries are geographically close to `Italy` and the `United States`. 
+
+The global trends seem to be fairly consistent when analysed on top testing countries, with `United States` being the highest in all categories explored. In most of our analysis, it is representing North America, Europe and some parts of Asia. As we are missing adequate amounts of information from other continents, we will have to assume they saw similar trends as the rest of the world. 
+
+
+

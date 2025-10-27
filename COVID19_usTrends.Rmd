@@ -1,0 +1,232 @@
+---
+title: "COVID-19 US Trends"
+author: "Gina Magro"
+date: "11/1/2025"
+output:
+  pdf_document: default
+  html_document:
+    df_print: paged
+---
+
+# Overview
+We parse the Global Covid-19 reports to explore the trends across the United States. The data set used was sourced from Kaggle ("COVID19 Worldwide Testing Data" by sloth) and represents state-level daily testing and case statistics across 2020.
+
+# Dataset Description  
+
+### Data Fields 
+Each record represents the reported COVID-19 data for a specific **country and date**. 
+The data set includes the following key variables: 
+
+| Variable | Description | 
+| ---------|-------------| 
+| 'Date' | The date of record (YYYY-MM-DD format | 
+| 'Country_Region'| Name of the country | 
+| 'Province_State' | State or province name (`All States` when state/provincial level data is not available) | 
+| 'positive' | Cumulative number of positive cases reported | 
+| 'active' | Number of currently active cases on that date | 
+| 'hospitalized' | Number of actively hospitalized cases | 
+| 'recovered' | Cumulative number of recovered cases | 
+| 'death' | Cumulatie number of reported deaths | 
+| 'total-tested' | Cumulative number of test conducted up to that date | 
+| 'daily_tested' | Number of tests conducted on that specific dat (average if not directly reported) | 
+| 'daily_positive' | Number of positive cases reported on that specific date (averaged if not directly reported) |
+
+# Data Preprocessing 
+
+```{r Data_preprocessing, warnings= F, message=F}
+library(dplyr)
+covid_19 <- read.csv("covid19.csv")
+
+US_Covid19 <- covid_19 %>%
+  filter(Country_Region == "United States") %>% 
+  filter(!Province_State %in% c("All States", "American Samoa","Guam", "Northern Mariana Islands", "Virgin Islands", "Puerto Rico", "District of Columbia")) %>% # Remove all US territories or non-state-level information
+  mutate(
+    Country_Region = as.factor(Country_Region), 
+    Province_State = as.factor(Province_State)
+  )
+# Replace all negative values with 0 
+remove_negative <- function(x) { 
+  ifelse(x < 0, 0, x)
+}
+
+US_Covid19$daily_tested <- remove_negative(US_Covid19$daily_tested) 
+US_Covid19$daily_positive <- remove_negative(US_Covid19$daily_positive)
+
+glimpse(US_Covid19)
+```
+We excluded U.S. territories and aggregate data categorized as `All States` to ensure that only state-specific information remained. This refinement allows for clearer comparison of trends across individual states.
+As it in non-senical to have a negative value for `daily_tested` or `daily_postiive`, we imputed all negative values to be `0`. 
+
+### Time Range of Data Collection  
+The data set spans from **`r min(US_Covid19$Date)`** to **`r max(US_Covid19$Date)`**, capturing trends primarily during the year **2020** - the initial global outbreak and spread of COVID-19.   
+# State Representation  
+```{r state_frequency, echo = F, warning=F}
+# Record Frequency table
+state_counts <- sort(table(US_Covid19$Province_State), decreasing = T) 
+# Convert to dataframe
+state_df <- as.data.frame(state_counts) 
+colnames(state_df) <- c("State", "Count") 
+# Calculate proportions 
+state_df$Proportion <- state_df$Count / sum(state_df$Count)
+
+# Vizualize Proportions 
+library(ggplot2) 
+ggplot(state_df, aes(x = reorder(State, Proportion), y=Proportion)) + 
+  geom_bar(stat = "identity", fill = "steelblue") + 
+  coord_flip() + 
+  labs(title = "Proportion of Records by State", 
+       x = "State", 
+       y = "Proportion of Total Records") + 
+  theme_minimal(base_size = 12)
+         
+```
+Despite the differences in population size, states reported a relatively similar proportion of total tests preformed, ranging from `r paste(round(min(state_df$Proportion), 4) * 100,  "% to", round(max(state_df$Proportion), 4) * 100, "%")`. 
+
+#### States with Highest Positivity Rate  
+```{r state_summary, warning=F}
+state_summary <- US_Covid19 %>%
+  group_by(Province_State) %>% 
+  summarize(
+    total_hospitalized = max(hospitalized, na.rm=T),
+    total_tested = max(total_tested, na.rm=T), 
+    total_positive = max(positive, na.rm=T), 
+    total_deaths = ifelse(all(is.na(death)), NA_real_, max(death, na.rm = TRUE)), 
+    death_rate = max(death, na.rm = T) / max(positive, na.rm = T) 
+  ) %>% 
+  mutate(
+    positivity_rate = if_else(total_tested > 0, total_positive/total_tested, NA_real_), 
+    ) %>%
+  arrange(desc(positivity_rate))
+state_summary %>% 
+  select(Province_State, positivity_rate)
+```
+States such as `South Dakota`, `North Dakota`, `Idaho`, and `Iowa` reported the highest COVID-19 positivity rates.  
+Positivity rates ranges from `r round(min(state_summary$positivity_rate), 4)` to `r round(max(state_summary$positivity_rate), 4)`. 
+High positivity rates may suggest that testing capacity may have been insufficient relative to the level of viral spread, meaning some infections were likely missed. These states may have experiences more widespread community transmission during peak reporting periods, with limited testing availability or lower testing uptake. These are also more rural states and high positivity may be an artifact of people only getting tested if they feel symptoms. High population states or states with large cities may have been testing more frequently, regardless of symptoms. 
+
+
+#### States with Highest Death Rate
+```{r high.death.rate}
+head(state_summary %>%
+       select(Province_State, death_rate) %>%
+       arrange(desc(death_rate)), 10)
+```
+`New Jersey`, `Connecticut`, `Massachusetts` and `New York` show highest death rates relative to positive reported cases. These states were early hot spots in the pandemic, where outbreaks may have progressed rapidly before public health interventions and treatment options improved. Higher death rates may reflect overwhelmed healthcare systems, older population, or more deathly variant.   
+All of these states reside in the Northeast section of the US. 
+
+#### Death and Positivity Plots by State  
+```{r death.postive.plots.by.state, fig.align='center'}
+
+par(mfrow=c(1,2)) 
+plot(state_summary$total_tested, state_summary$death_rate, 
+     xlab = "Reported Tests by State", 
+     ylab = "Death Rate by State", 
+     col = "steelblue")
+plot(state_summary$total_tested, state_summary$positivity_rate, 
+     xlab = "Reported Tests by State", 
+     ylab = "Positivity Rate by State ", 
+     col = "steelblue")
+```
+These plots examine how COVID-19 outcomes relate to the total unmber of reported diagnostic tests. The data set does not include population size, testing volume is represented as the total number of tests reported by state rather than a per-captia measure. Although this introduces population-related bias, earlier results shows that states generally contributed similar proportion of total U.S. testing. 
+
+We examined tseting volume ot assess whether states preforming more tests tended to experience lower death rates. A relationship as such might occur if expanded testing led to earlier identification or detection of milder infections. However, as shown in the scatter plots, there is no clear correlation between number of reported tests and death rate. This suggests that testing volume alone does not explain differences in COVID-19 mortality across states.
+
+In contrast, comparing testing volume to positivity rate helps illustrate whether observed infection rates may reflect limited testing rather than true levels of spread. States with low testing and high positivity rate may have had substantial undetected transmission, whereas states with higher testing adn lower positivity likely had better surveillance and control. Thus, positivity rate remains a more informative indicator of disease burden than raw testing counts. 
+
+
+# PCA Analysis 
+```{r PCA, echo=F}
+library(dplyr)
+library(ggplot2)
+library(ggrepel) # for labeling
+pca_data <- state_summary %>% 
+  select(total_positive, total_deaths, total_tested, death_rate, positivity_rate)
+pca_scaled <- scale(pca_data)
+pca_results <- prcomp(pca_scaled, center =T, scale=T)
+
+summary(pca_results)
+
+pca_scores <- as.data.frame(pca_results$x)
+pca_scores$States <- state_summary$Province_State
+pca_scores$positivity_rate <- state_summary$positivity_rate
+pca_scores$death_rate <- state_summary$death_rate
+
+
+ggplot(pca_scores, aes(x = PC1, y = PC2, color = positivity_rate, label = States)) + 
+  geom_point(size = 3) + 
+  geom_text_repel(size = 3, max.overlaps = 30) + 
+  scale_color_gradient(low="lightblue", high = "red") + 
+  labs(
+    title = "PCA of US States COVID-19 Metrics", 
+    x="Principal Component 1", 
+    y="Principal Component 2", 
+    color = "Positivity Rate") + 
+  theme_minimal(base_size = 12)
+
+```
+
+The PCA plots reduces multiple COVID-19 metrics per states into two principal components(`PC1` & `PC2`) to highlight patterns across states.   *`PC1`* explains the largest variation and is mainly influenced by `total positive`, `total deaths`, and `total testing`. `PC1` is represents the overall scale of outbreak in each state, with high values representing larger outbreaks, more tests, and more deaths.  
+*`PC2`* is strongly influenced by positivity rate and death rate, capturing relative severity and testing efficiency. *A low `PC2` score* indicates higher death rates relative to positivity, possibly reflecting more severe outcomes. 
+States with *high `PC2` scores* low death rates relative to positive testing. Together, the `PC1-PC2` plot allows us to identify clusters of states with similar outbreak profiles. 
+
+
+We see three states (`Texas`, `Calfornia`, and `Florida`) have high values on both `PC1` and `PC2`, suggesting they experienced **large-scale outbreaks**(high total cases, deaths, and positive tests) but relatively **low death rate** compared to outbreak size. In contrast, `New York` has a high `PC1` value, indicating a **large outbreak**, but an average `PC2` value, suggesting an **average death rate** relative to its outbreak.  
+Across the rest of the states, there is a general pattern: 
+ - Low `PC1` and high `PC2` values suggesting smaller outbreaks with low severity/death rates. 
+ - Slightly elevated `PC1` values with low `PC2` values suggesting smaller outbreaks tended to be higher severity/death rate. 
+
+These differences can be a result of healthcare capacity or outbreak timing.  
+The top-left region of our plot is dominated by Midwestern and Central US-States. There is a slight negative slope to the right, with Northeastern states dominating the lower right corner of our spread. 
+
+# Heatmap by State by Month  
+Below, we present a heat map of Positivity rates by state for each month. This visualization highlights which months experienced the most severe outbreaks and reveals annual trends across states. 
+```{r heatmap, warning=F, message=F}
+library(lubridate)
+library(reshape2)
+heatmap.data <- US_Covid19 %>%
+  mutate(Date = as.Date(Date), 
+         YearMonth = format(Date, "%Y-%m"))
+heatmap.data <- heatmap.data %>%
+  group_by(Province_State, YearMonth) %>%
+  summarize(
+    total_positive = sum(daily_positive, na.rm=TRUE),
+    total_deaths = max(death, na.rm=TRUE),
+    total_tested = sum(daily_tested, na.rm=TRUE)
+  ) %>%
+  ungroup() %>%
+  mutate(
+    positivity_rate = if_else(total_tested > 0, total_positive / total_tested, NA_real_)
+  )
+
+heatmap_data <- heatmap.data %>%
+  select(Province_State, YearMonth, positivity_rate) %>%
+  dcast(Province_State ~ YearMonth, value.var = "positivity_rate")
+# Convert Row Names
+rownames(heatmap_data) <- heatmap_data$Province_State
+heatmap_data$Province_State <- NULL
+library(tidyr)
+# Melt for ggplot
+heatmap_long <- heatmap_data %>% 
+  tibble::rownames_to_column(var = "State") %>%  # If rownames exist
+  pivot_longer(
+    cols = -State,
+    names_to = "Month",
+    values_to = "positivity_rate"
+  )
+
+ggplot(heatmap_long, aes(x = Month, y = State, fill = positivity_rate)) + 
+  geom_tile(color = "white") + 
+  scale_fill_gradient(low = "white", high = "red", na.value = "grey80") + 
+  labs(title = "US Covid-19 Positivity Rate by State by Month", 
+       x = "Month", 
+       y = "State",
+       fill = "Positivity Rate") + 
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), 
+        axis.text.y = element_text(angle = 0, hjust = 1, vjust = 0.5, margin = margin(r = 10)))
+```
+Many states reported no testing in the first two months of the year.  
+Positivity rates are low through the summer months. This pattern is consistent with the seasonal dynamics of many airborne diseases, which tend to peak during the winter, so the observed trend is not surprising. 
+Hawaii had a particularly high positivity rate during December of 2020. 
+
+
